@@ -1014,7 +1014,7 @@ function generateReportText() {
   const automatedList = getFullyAutomatedBulletPoints();
   const automatedBulletsText = automatedList.map(item => `- ${item}`).join('\n');
   
-  return `DIGIHAAT COO MORNING BRIEF — ${today}
+  return `DIGIHAAT MORNING BRIEF — ${today}
 PERFECT ORDER RATE: ${perfRateText}
 Breakdown of imperfect orders:
 RTO: ${rtoRateText} | Breach: ${breachRateText} | Dispute: ${disputeRateText} | Customer Call Required: ${callRateText}
@@ -1056,10 +1056,10 @@ ${p2Text.trim()}
 HEALTHY — NO ACTION
 ${healthyList.join(', ')}
 
-🤖 WHAT COO SHOULD NEVER MANUALLY HANDLE THIS WEEK
+🤖 WHAT SHOULD NEVER BE MANUALLY HANDLED THIS WEEK
 ${automatedBulletsText}
 
-DigiHaat · Nirmit Bharat · COO Operations | Prepared for internal use`;
+DigiHaat · Nirmit Bharat · SLA Operations | Prepared for internal use`;
 }
 
 
@@ -1328,13 +1328,13 @@ function updateTriageQueues() {
       const details = getStatusDetails(score, isGap);
       const isSwadeshi = config.line === 'Swadeshi Marketplace';
       
-      // Category 1: COO Must Personally Handle
+      // Category 1: Escalation Center
       // 1. Any P0 regulatory breach or critical ONDC mandate
       // 2. High severity escalations / downtime
       const isCOOMandated = (config.priority === 'P0' && (score < 55 || isGap)) || 
                             (key === 'network_uptime' && score < 70) || 
                             (key === 'coo_escalation' && score < 70) ||
-                            (key === 'artisan_payment' && score < 55); // Rural payment issues
+                            (key === 'artisan_payment' && score < 55);
       
       if (isCOOMandated) {
         cooCount++;
@@ -1346,13 +1346,13 @@ function updateTriageQueues() {
             </div>
             <p class="triage-item-desc">${generateImpact(key, val, score, isGap)}</p>
             <div class="triage-item-footer">
-              <span class="triage-action-label">COO Action:</span>
-              <span class="triage-action-value text-red-400">Escalated to COO</span>
+              <span class="triage-action-label">Escalation Action:</span>
+              <span class="triage-action-value text-red-400">Escalated</span>
             </div>
           </div>
         `;
       } 
-      // Category 2: Human + AI Ops Team (At Risk metrics, P1 breaches, etc.)
+      // Category 2: PoC Action Items (At Risk metrics, P1 breaches, etc.)
       else {
         opsCount++;
         let aiContext = '';
@@ -1375,7 +1375,7 @@ function updateTriageQueues() {
               <strong>AI Context:</strong> ${aiContext}
             </div>
             <div class="triage-item-footer">
-              <span class="triage-action-label">Ops Action:</span>
+              <span class="triage-action-label">PoC Action:</span>
               <span class="triage-action-value">${config.owner}</span>
             </div>
           </div>
@@ -1409,11 +1409,11 @@ function updateTriageQueues() {
     document.getElementById('auto-queue-count').innerText = autoCount;
   }
   if (opsListElem) {
-    opsListElem.innerHTML = opsHTML || '<div class="triage-empty-state"><div class="triage-empty-icon">👥</div>No items in Ops queue. All operations healthy.</div>';
+    opsListElem.innerHTML = opsHTML || '<div class="triage-empty-state"><div class="triage-empty-icon">👥</div>No pending action items. All operations healthy.</div>';
     document.getElementById('ops-queue-count').innerText = opsCount;
   }
   if (cooListElem) {
-    cooListElem.innerHTML = cooHTML || '<div class="triage-empty-state"><div class="triage-empty-icon">✅</div>No COO escalations. Operations running smoothly.</div>';
+    cooListElem.innerHTML = cooHTML || '<div class="triage-empty-state"><div class="triage-empty-icon">✅</div>No active escalations. Operations running smoothly.</div>';
     document.getElementById('coo-queue-count').innerText = cooCount;
   }
 }
