@@ -533,8 +533,147 @@
           </div>
         </div>
       </section>
-
     </main>
+
+    <!-- Center Section: Simulated Data Explorer & Distribution Analysis -->
+    <section class="explorer-section card" style="grid-column: 1 / -1; margin: 0 1.5rem 1.5rem 1.5rem;">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">📊 Simulated Pipeline Explorer & Distribution Analysis</h2>
+          <p class="card-subtitle">Real-time analysis of ONDC transactional stream (100,000 orders database)</p>
+        </div>
+        <div class="systemic-alert-badge" id="systemic-alert-banner">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+      <div class="card-body" style="display: flex; flex-direction: column; gap: 1.5rem;">
+        
+        <!-- KPI Cards row -->
+        <div class="explorer-kpis-grid">
+          <div class="kpi-mini-card">
+            <span class="kpi-mini-label">North Star: Perfect Order Rate</span>
+            <span class="kpi-mini-value text-glow" id="perf-order-rate-val">0.0%</span>
+            <div class="kpi-mini-bar-bg"><div class="kpi-mini-bar-fill" id="perf-order-rate-fill" style="width: 0%;"></div></div>
+          </div>
+          <div class="kpi-mini-card">
+            <span class="kpi-mini-label">E-Commerce RTO Rate</span>
+            <span class="kpi-mini-value" id="rto-rate-val">0.0%</span>
+          </div>
+          <div class="kpi-mini-card">
+            <span class="kpi-mini-label">Delivery Breach Rate</span>
+            <span class="kpi-mini-value" id="breach-rate-val">0.0%</span>
+          </div>
+          <div class="kpi-mini-card">
+            <span class="kpi-mini-label">Buyer Dispute Rate</span>
+            <span class="kpi-mini-value" id="dispute-rate-val">0.0%</span>
+          </div>
+          <div class="kpi-mini-card">
+            <span class="kpi-mini-label">Customer Call Rate</span>
+            <span class="kpi-mini-value" id="call-rate-val">0.0%</span>
+          </div>
+        </div>
+
+        <!-- Distributions grid (Top 5 Pin Codes + 10-Minute window chart) -->
+        <div class="explorer-charts-grid">
+          
+          <!-- Top 5 Pincodes Table Card -->
+          <div class="explorer-chart-card">
+            <h3 class="chart-card-title">Top 5 Pincodes by Breach Type</h3>
+            <div class="table-tabs-container">
+              <div class="tab-tables-wrapper" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem;">
+                <div>
+                  <h4 class="table-sub-title">RTO Count</h4>
+                  <table class="explorer-table">
+                    <thead>
+                      <tr>
+                        <th>Pin Code</th>
+                        <th>Orders</th>
+                        <th>Breach</th>
+                      </tr>
+                    </thead>
+                    <tbody id="top-rto-table-body">
+                      <!-- Dynamic rows -->
+                    </tbody>
+                  </table>
+                </div>
+                <div>
+                  <h4 class="table-sub-title">Buyer Disputes</h4>
+                  <table class="explorer-table">
+                    <thead>
+                      <tr>
+                        <th>Pin Code</th>
+                        <th>Orders</th>
+                        <th>Breach</th>
+                      </tr>
+                    </thead>
+                    <tbody id="top-dispute-table-body">
+                      <!-- Dynamic rows -->
+                    </tbody>
+                  </table>
+                </div>
+                <div>
+                  <h4 class="table-sub-title">Delivery Breaches</h4>
+                  <table class="explorer-table">
+                    <thead>
+                      <tr>
+                        <th>Pin Code</th>
+                        <th>Orders</th>
+                        <th>Breach</th>
+                      </tr>
+                    </thead>
+                    <tbody id="top-breach-table-body">
+                      <!-- Dynamic rows -->
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+          
+          <!-- 10-Minute Breach window distribution -->
+          <div class="explorer-chart-card" style="display: flex; flex-direction: column;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+              <h3 class="chart-card-title">Hourly Delivery Breach Distribution</h3>
+              <span class="peak-window-badge" id="peak-window-display-badge">Peak: --:--</span>
+            </div>
+            <div class="chart-svg-container" style="flex: 1; display: flex; align-items: stretch; min-height: 120px;">
+              <svg class="chart-svg" id="hourly-breach-chart-svg" viewBox="0 0 100 100" preserveAspectRatio="none" style="width: 100%; height: 100%;">
+                <!-- SVG Bars drawn dynamically -->
+              </svg>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Raw data sample card -->
+        <div class="explorer-chart-card">
+          <h3 class="chart-card-title" style="margin-bottom: 0.5rem;">ONDC Order Stream Registry Sample (100K Database)</h3>
+          <div style="overflow-x: auto; max-height: 250px;">
+            <table class="explorer-table select-table">
+              <thead>
+                <tr>
+                  <th>Order ID</th>
+                  <th>Pin Code</th>
+                  <th>City</th>
+                  <th>AOV</th>
+                  <th>Margin</th>
+                  <th>Order Time</th>
+                  <th>Delivery</th>
+                  <th>RTO Status</th>
+                  <th>Dispute</th>
+                  <th>Calls</th>
+                  <th>Partner</th>
+                </tr>
+              </thead>
+              <tbody id="data-sample-table-body">
+                <!-- Dynamic rows -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+      </div>
+    </section>
 
     <!-- Bottom Section: Decision & Triage Board -->
     <section class="triage-section">

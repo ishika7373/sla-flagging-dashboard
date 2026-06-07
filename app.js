@@ -349,6 +349,245 @@ const PRESETS = {
 let currentValues = {};
 let dataGaps = new Set();
 let currentPreset = 'healthy';
+let simulatedOrders = [];
+let analysisResults = {};
+
+const LOCATIONS = [
+  { pincode: '110001', city: 'Delhi', region: 'North' },
+  { pincode: '110025', city: 'Delhi', region: 'North' },
+  { pincode: '400001', city: 'Mumbai', region: 'West' },
+  { pincode: '400050', city: 'Mumbai', region: 'West' },
+  { pincode: '560001', city: 'Bengaluru', region: 'South' },
+  { pincode: '560038', city: 'Bengaluru', region: 'South' },
+  { pincode: '600001', city: 'Chennai', region: 'South' },
+  { pincode: '700001', city: 'Kolkata', region: 'East' },
+  { pincode: '500001', city: 'Hyderabad', region: 'Central' },
+  { pincode: '380001', city: 'Ahmedabad', region: 'West' }
+];
+
+const LOGISTICS_PARTNERS = ['Delhivery', 'BlueDart', 'Shadowfax', 'Xpressbees', 'Ekart'];
+
+// Generate 100,000 order transactions
+function generateSimulatedOrders(presetKey) {
+  const totalOrders = 100000;
+  const orders = [];
+  
+  // Use slider current values to set target rates
+  const rtoSliderVal = currentValues.rto_rate !== undefined ? currentValues.rto_rate : 10.0;
+  const targetRto = rtoSliderVal / 100;
+  
+  const latency = currentValues.order_latency !== undefined ? currentValues.order_latency : 25;
+  // Latency maps to delivery breach probability (target < 30s, critical > 120s)
+  const targetBreach = Math.max(0.01, Math.min(0.5, (latency - 10) / 400 + 0.02));
+  
+  const disputeTat = currentValues.buyer_dispute !== undefined ? currentValues.buyer_dispute : 36;
+  const targetDispute = Math.max(0.005, Math.min(0.15, (disputeTat - 12) / 800 + 0.01));
+  
+  // Define time-window / pincode clustering based on selected preset
+  let clusterPincode = null;
+  let clusterPincodeType = null;
+  let clusterWindow = null; // 10-minute window of the day (0-143)
+  
+  if (presetKey === 'system_outage') {
+    clusterWindow = 86; // 14:20 - 14:30 (window 86)
+  } else if (presetKey === 'swadeshi_crisis') {
+    clusterPincode = '700001'; // Kolkata Swadeshi Hub
+    clusterPincodeType = 'RTO';
+  } else {
+    // Under manual inputs, if metrics breach, activate clustering to demonstrate distribution analysis
+    if (rtoSliderVal > 18.0) {
+      clusterPincode = '400001'; // Mumbai
+      clusterPincodeType = 'RTO';
+    }
+    if (latency > 100) {
+      clusterWindow = 60; // 10:00 - 10:10
+    }
+  }
+  
+  const locLen = LOCATIONS.length;
+  const partnerLen = LOGISTICS_PARTNERS.length;
+  
+  for (let i = 0; i < totalOrders; i++) {
+    const loc = LOCATIONS[i % locLen];
+    
+    // Pick order time (minute of day 0 to 1439)
+    let minuteOfDay;
+    if (clusterWindow !== null && Math.random() < 0.35) {
+      // 35% of breaches cluster in this window if it is active
+      minuteOfDay = clusterWindow * 10 + Math.floor(Math.random() * 10);
+    } else {
+      minuteOfDay = Math.floor(Math.random() * 1440);
+    }
+    
+    const h = Math.floor(minuteOfDay / 60);
+    const m = Math.floor(minuteOfDay % 60);
+    const orderTimeStr = `2026-06-07T${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:00+05:30`;
+    
+    // Determine breach flag
+    let isBreach = Math.random() < targetBreach ? 1 : 0;
+    if (clusterWindow !== null && Math.floor(minuteOfDay / 10) === clusterWindow) {
+      if (Math.random() < 0.70) {
+        isBreach = 1;
+      }
+    }
+    
+    // Determine RTO flag
+    let isRTO = Math.random() < targetRto ? 1 : 0;
+    if (clusterPincode !== null && loc.pincode === clusterPincode && clusterPincodeType === 'RTO') {
+      if (Math.random() < 0.45) { // High RTO rate in that pincode
+        isRTO = 1;
+      }
+    }
+    
+    // Determine dispute flag
+    const isDispute = Math.random() < targetDispute ? 1 : 0;
+    
+    // Determine customer calls count
+    let customerCalls = 0;
+    const callProb = 0.03 + (isBreach * 0.35) + (isDispute * 0.75);
+    if (Math.random() < callProb) {
+      customerCalls = Math.floor(Math.random() * 3) + 1; // 1 to 3 calls
+    }
+    
+    // Promised delivery is 48 hours from order placement
+    const promisedTime = new Date(new Date(orderTimeStr).getTime() + 48 * 3600 * 1000);
+    let actualTime;
+    if (isBreach) {
+      actualTime = new Date(promisedTime.getTime() + (Math.floor(Math.random() * 15) + 3) * 3600 * 1000); // 3-18 hours late
+    } else {
+      actualTime = new Date(promisedTime.getTime() - (Math.floor(Math.random() * 24) + 1) * 3600 * 1000); // early by up to 24 hours
+    }
+    
+    orders.push({
+      order_id: `DH-${100000 + i}`,
+      pin_code: loc.pincode,
+      region: loc.region,
+      city: loc.city,
+      AOV: Math.floor(Math.random() * 2200) + 180,
+      margin: Math.floor(Math.random() * 12) + 6,
+      order_time: orderTimeStr,
+      promised_delivery_time: promisedTime.toISOString(),
+      actual_delivery_time: actualTime.toISOString(),
+      breach_flag: isBreach,
+      RTO_flag: isRTO,
+      dispute_flag: isDispute,
+      customer_calls: customerCalls,
+      seller_id: `SEL-${101 + (i % 100)}`,
+      logistics_partner: LOGISTICS_PARTNERS[i % partnerLen]
+    });
+  }
+  
+  return orders;
+}
+
+// Analyze order dataset
+function analyzeOrders(orders) {
+  let perfectCount = 0;
+  let rtoCount = 0;
+  let breachCount = 0;
+  let disputeCount = 0;
+  let callCount = 0;
+  
+  const pincodeStats = {};
+  const timeWindowStats = Array(144).fill(0);
+  
+  LOCATIONS.forEach(loc => {
+    pincodeStats[loc.pincode] = {
+      pincode: loc.pincode,
+      city: loc.city,
+      region: loc.region,
+      total: 0,
+      rto: 0,
+      dispute: 0,
+      breach: 0
+    };
+  });
+  
+  const len = orders.length;
+  for (let i = 0; i < len; i++) {
+    const o = orders[i];
+    const isPerfect = (o.breach_flag === 0 && o.RTO_flag === 0 && o.dispute_flag === 0 && o.customer_calls === 0);
+    if (isPerfect) perfectCount++;
+    
+    if (o.RTO_flag) rtoCount++;
+    if (o.breach_flag) breachCount++;
+    if (o.dispute_flag) disputeCount++;
+    if (o.customer_calls > 0) callCount++;
+    
+    const pin = o.pin_code;
+    if (!pincodeStats[pin]) {
+      pincodeStats[pin] = {
+        pincode: pin,
+        city: o.city,
+        region: o.region,
+        total: 0,
+        rto: 0,
+        dispute: 0,
+        breach: 0
+      };
+    }
+    
+    const pStat = pincodeStats[pin];
+    pStat.total++;
+    if (o.RTO_flag) pStat.rto++;
+    if (o.dispute_flag) pStat.dispute++;
+    if (o.breach_flag) pStat.breach++;
+    
+    if (o.breach_flag) {
+      const date = new Date(o.order_time);
+      const minutes = date.getHours() * 60 + date.getMinutes();
+      const wIdx = Math.floor(minutes / 10);
+      timeWindowStats[wIdx]++;
+    }
+  }
+  
+  // Find peak time window for breaches
+  let peakWindowIdx = 0;
+  let peakWindowCount = 0;
+  for (let w = 0; w < 144; w++) {
+    if (timeWindowStats[w] > peakWindowCount) {
+      peakWindowCount = timeWindowStats[w];
+      peakWindowIdx = w;
+    }
+  }
+  
+  const peakWindowPct = breachCount > 0 ? (peakWindowCount / breachCount) * 100 : 0;
+  const isTimeWindowSystemic = peakWindowPct > 30;
+  
+  // Check if any pincode clustering is > 30%
+  const systemicPincodes = [];
+  Object.keys(pincodeStats).forEach(pin => {
+    const stat = pincodeStats[pin];
+    if (rtoCount > 0 && (stat.rto / rtoCount) > 0.3) {
+      systemicPincodes.push({ pincode: pin, type: 'RTO', pct: (stat.rto / rtoCount) * 100 });
+    }
+    if (disputeCount > 0 && (stat.dispute / disputeCount) > 0.3) {
+      systemicPincodes.push({ pincode: pin, type: 'Dispute', pct: (stat.dispute / disputeCount) * 100 });
+    }
+    if (breachCount > 0 && (stat.breach / breachCount) > 0.3) {
+      systemicPincodes.push({ pincode: pin, type: 'Delivery Breach', pct: (stat.breach / breachCount) * 100 });
+    }
+  });
+  
+  return {
+    perfectOrderRate: (perfectCount / len) * 100,
+    rtoRate: (rtoCount / len) * 100,
+    breachRate: (breachCount / len) * 100,
+    disputeRate: (disputeCount / len) * 100,
+    callRate: (callCount / len) * 100,
+    pincodeStats: Object.values(pincodeStats),
+    timeWindowStats,
+    peakWindowIdx,
+    peakWindowCount,
+    peakWindowPct,
+    isTimeWindowSystemic,
+    systemicPincodes,
+    totalOrders: len,
+    totalBreaches: breachCount,
+    totalRTOs: rtoCount,
+    totalDisputes: disputeCount
+  };
+}
 
 // Initialize with healthy values
 function initApp() {
@@ -372,6 +611,10 @@ function loadPreset(presetKey) {
       currentValues[key] = val;
     }
   });
+  
+  // Generate and analyze orders based on loaded preset
+  simulatedOrders = generateSimulatedOrders(presetKey);
+  analysisResults = analyzeOrders(simulatedOrders);
 }
 
 // Calculate the score (0 to 100) based on metric parameters
@@ -639,10 +882,96 @@ function generateReportText() {
   
   const healthScore = calculateNetworkHealth();
   
+  // Dynamic order stats from simulation
+  const isRtoGap = dataGaps.has('rto_rate');
+  const isDisputeGap = dataGaps.has('buyer_dispute');
+  const isBreachGap = dataGaps.has('order_latency');
+  
+  const perfRateText = (isRtoGap || isDisputeGap || isBreachGap) ? 'DATA GAP' : `${analysisResults.perfectOrderRate.toFixed(1)}%`;
+  const rtoRateText = isRtoGap ? 'DATA GAP' : `${analysisResults.rtoRate.toFixed(1)}%`;
+  const breachRateText = isBreachGap ? 'DATA GAP' : `${analysisResults.breachRate.toFixed(1)}%`;
+  const disputeRateText = isDisputeGap ? 'DATA GAP' : `${analysisResults.disputeRate.toFixed(1)}%`;
+  const callRateText = `${analysisResults.callRate.toFixed(1)}%`;
+  
+  // Get Pincodes for Action Recommendations
+  const rtoSorted = [...analysisResults.pincodeStats].sort((a, b) => b.rto - a.rto);
+  const rtoPin = rtoSorted[0] ? rtoSorted[0].pincode : '110001';
+  let rtoReason = "logistics partner Delhivery address routing error";
+  if (currentPreset === 'swadeshi_crisis') {
+    rtoReason = "rural artisan package labeling / seller shipping delays";
+  } else if (currentPreset === 'system_outage') {
+    rtoReason = "logistics partner Shadowfax regional courier delay";
+  }
+  
+  const disputeSorted = [...analysisResults.pincodeStats].sort((a, b) => b.dispute - a.dispute);
+  const conversionPin = disputeSorted[0] ? disputeSorted[0].pincode : '110025';
+  
+  const totalSorted = [...analysisResults.pincodeStats].sort((a, b) => a.total - b.total);
+  const marketingPin = totalSorted[0] ? totalSorted[0].pincode : '380001';
+
+  // Format Top 5 Pincodes by breach frequency
+  const formatPincodeLine = (p, breachVal, type) => {
+    return `${p.pincode} | ${p.total} | ${breachVal} | ${type}`;
+  };
+
+  const top5Rto = [...analysisResults.pincodeStats]
+    .sort((a, b) => b.rto - a.rto)
+    .slice(0, 5)
+    .map(p => formatPincodeLine(p, p.rto, 'RTO'))
+    .join('\n');
+
+  const top5Dispute = [...analysisResults.pincodeStats]
+    .sort((a, b) => b.dispute - a.dispute)
+    .slice(0, 5)
+    .map(p => formatPincodeLine(p, p.dispute, 'Dispute'))
+    .join('\n');
+
+  const top5Breach = [...analysisResults.pincodeStats]
+    .sort((a, b) => b.breach - a.breach)
+    .slice(0, 5)
+    .map(p => formatPincodeLine(p, p.breach, 'Delivery Breach'))
+    .join('\n');
+    
+  // 10-Minute window formatting
+  const pad = (num) => num.toString().padStart(2, '0');
+  const getWindowTimeStr = (wIdx) => {
+    const startM = wIdx * 10;
+    const startH = Math.floor(startM / 60);
+    const startMRemainder = startM % 60;
+    const endM = startM + 10;
+    const endH = Math.floor(endM / 60);
+    const endMRemainder = endM % 60;
+    
+    return `${pad(startH)}:${pad(startMRemainder)} - ${pad(endH)}:${pad(endMRemainder)}`;
+  };
+  
+  const peakWindowStr = getWindowTimeStr(analysisResults.peakWindowIdx);
+  
+  // Systemic clustering flags
+  let systemicLines = [];
+  if (analysisResults.isTimeWindowSystemic) {
+    systemicLines.push(`- Time window ${peakWindowStr} accounts for ${analysisResults.peakWindowPct.toFixed(1)}% of total delivery breaches. Systemic Outage SRE on-call paged.`);
+  }
+  analysisResults.systemicPincodes.forEach(p => {
+    systemicLines.push(`- Pin Code ${p.pincode} accounts for ${p.pct.toFixed(1)}% of all ${p.type} failures. High local concentration.`);
+  });
+  
+  const systemicText = systemicLines.length > 0 
+    ? `⚠️ SYSTEMIC OPERATION FAILURES DETECTED:\n${systemicLines.join('\n')}`
+    : `✅ No systemic clustering detected. Operations deviations represent random variance.`;
+
   let p0Text = '';
   let p1Text = '';
   let p2Text = '';
   const healthyList = [];
+  
+  // If we have systemic window alerts, add that as a platform P0 alert
+  if (analysisResults.isTimeWindowSystemic) {
+    p0Text += `Systemic Delivery Breach Spike | Score: 35 | Network & Platform Ops\n` +
+              `Impact: Systemic congestion detected. More than 30% of all delivery failures clustered in window ${peakWindowStr}.\n` +
+              `Auto-action triggered: Auto-restart SNP connector; route congestion warnings to regional SRE leads.\n` +
+              `Human action required: Platform Dev Lead (Rohan Gupta) to analyze CPU spike logs during window ${peakWindowStr} by 10:00 AM.\n\n`;
+  }
   
   // Categorize each metric
   Object.keys(METRIC_CONFIGS).forEach(key => {
@@ -659,7 +988,7 @@ function generateReportText() {
       const autoAction = generateAutoAction(key, isGap);
       const humanAction = generateHumanAction(key, isGap);
       
-      const entryText = `${config.name}  |  Score: ${isGap ? 'GAP' : score}  |  ${config.line}\n` +
+      const entryText = `${config.name} | Score: ${isGap ? 'GAP' : score} | ${config.line}\n` +
                         `Impact: ${impact}\n` +
                         `Auto-action triggered: ${autoAction}\n` +
                         `Human action required: ${humanAction}\n\n`;
@@ -672,9 +1001,7 @@ function generateReportText() {
         p2Text += entryText;
       }
     } else {
-      // Healthy or watch metrics (score >= 70)
-      const scoreLabel = score >= 85 ? 'HEALTHY' : 'WATCH';
-      healthyList.push(`- [${scoreLabel}] ${config.name}: ${displayVal} (Score: ${score}/100)`);
+      healthyList.push(`${config.name} (${displayVal})`);
     }
   });
   
@@ -687,28 +1014,54 @@ function generateReportText() {
   const automatedList = getFullyAutomatedBulletPoints();
   const automatedBulletsText = automatedList.map(item => `- ${item}`).join('\n');
   
-  // Construct full brief text
-  return `DIGIHAAT COO SLA REPORT — ${today}
-Network Health Score: ${healthScore}/100
+  return `DIGIHAAT COO MORNING BRIEF — ${today}
+PERFECT ORDER RATE: ${perfRateText}
+Breakdown of imperfect orders:
+RTO: ${rtoRateText} | Breach: ${breachRateText} | Dispute: ${disputeRateText} | Customer Call Required: ${callRateText}
+
+ACT ON THESE PIN CODES TODAY
+RTO: ${rtoPin} — reason: ${rtoReason}
+Conversion: ${conversionPin} — reason: catalogue gap / high cart abandon
+Marketing: ${marketingPin} — reason: low order density, high potential
+
+SURFACED BREACH PIN CODES (TOP 5)
+RTO:
+Pin Code | Orders | Breach Count | Breach Type
+---------------------------------------------
+${top5Rto}
+
+Buyer Dispute:
+Pin Code | Orders | Breach Count | Breach Type
+---------------------------------------------
+${top5Dispute}
+
+Delivery Breach:
+Pin Code | Orders | Breach Count | Breach Type
+---------------------------------------------
+${top5Breach}
+
+${systemicText}
+
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-🔴 P0 — ACT TODAY
+P0 — ACT TODAY
 ${p0Text.trim()}
 
-🟠 P1 — REVIEW THIS WEEK
+P1 — REVIEW THIS WEEK
 ${p1Text.trim()}
 
-🟡 P2 — MONITOR
+P2 — MONITOR
 ${p2Text.trim()}
 
-✅ HEALTHY — NO ACTION
-${healthyList.join('\n')}
+HEALTHY — NO ACTION
+${healthyList.join(', ')}
 
 🤖 WHAT COO SHOULD NEVER MANUALLY HANDLE THIS WEEK
 ${automatedBulletsText}
 
-DigiHaat · Nirmit Bharat · COO Operations  |  Prepared for internal use`;
+DigiHaat · Nirmit Bharat · COO Operations | Prepared for internal use`;
 }
+
 
 // Render dynamic elements to the page
 function updateDashboard() {
@@ -788,7 +1141,167 @@ function updateDashboard() {
   
   // Keep slider values and labels sync
   syncInputsWithState();
+  
+  // Render Simulated Explorer visuals
+  renderSimulatedExplorer();
 }
+
+// Render dynamic elements for the simulated dataset explorer
+function renderSimulatedExplorer() {
+  const isRtoGap = dataGaps.has('rto_rate');
+  const isDisputeGap = dataGaps.has('buyer_dispute');
+  const isBreachGap = dataGaps.has('order_latency');
+  
+  // KPI displays
+  const perfVal = document.getElementById('perf-order-rate-val');
+  const perfFill = document.getElementById('perf-order-rate-fill');
+  if (perfVal) {
+    if (isRtoGap || isDisputeGap || isBreachGap) {
+      perfVal.innerText = 'DATA GAP';
+      if (perfFill) perfFill.style.width = '0%';
+    } else {
+      perfVal.innerText = `${analysisResults.perfectOrderRate.toFixed(2)}%`;
+      if (perfFill) perfFill.style.width = `${analysisResults.perfectOrderRate}%`;
+    }
+  }
+  
+  const rtoVal = document.getElementById('rto-rate-val');
+  if (rtoVal) rtoVal.innerText = isRtoGap ? 'DATA GAP' : `${analysisResults.rtoRate.toFixed(2)}%`;
+  
+  const breachVal = document.getElementById('breach-rate-val');
+  if (breachVal) breachVal.innerText = isBreachGap ? 'DATA GAP' : `${analysisResults.breachRate.toFixed(2)}%`;
+  
+  const disputeVal = document.getElementById('dispute-rate-val');
+  if (disputeVal) disputeVal.innerText = isDisputeGap ? 'DATA GAP' : `${analysisResults.disputeRate.toFixed(2)}%`;
+  
+  const callVal = document.getElementById('call-rate-val');
+  if (callVal) callVal.innerText = `${analysisResults.callRate.toFixed(2)}%`;
+
+  // Render Top 5 Tables
+  const formatTableRows = (data, type) => {
+    return data.map(p => {
+      const val = type === 'RTO' ? p.rto : (type === 'Dispute' ? p.dispute : p.breach);
+      const rate = p.total > 0 ? (val / p.total * 100).toFixed(1) : 0;
+      return `<tr>
+        <td>${p.pincode}</td>
+        <td>${p.total.toLocaleString()}</td>
+        <td><strong class="breached-text">${val}</strong> <span style="font-size:0.65rem; color:var(--text-muted);">(${rate}%)</span></td>
+      </tr>`;
+    }).join('');
+  };
+
+  const top5RtoData = [...analysisResults.pincodeStats].sort((a, b) => b.rto - a.rto).slice(0, 5);
+  const top5DisputeData = [...analysisResults.pincodeStats].sort((a, b) => b.dispute - a.dispute).slice(0, 5);
+  const top5BreachData = [...analysisResults.pincodeStats].sort((a, b) => b.breach - a.breach).slice(0, 5);
+
+  const rtoTbody = document.getElementById('top-rto-table-body');
+  if (rtoTbody) rtoTbody.innerHTML = formatTableRows(top5RtoData, 'RTO');
+
+  const disputeTbody = document.getElementById('top-dispute-table-body');
+  if (disputeTbody) disputeTbody.innerHTML = formatTableRows(top5DisputeData, 'Dispute');
+
+  const breachTbody = document.getElementById('top-breach-table-body');
+  if (breachTbody) breachTbody.innerHTML = formatTableRows(top5BreachData, 'Breach');
+
+  // SVG Hourly Breach Chart
+  const hourlyBreaches = Array(24).fill(0);
+  for (let w = 0; w < 144; w++) {
+    const h = Math.floor(w / 6);
+    hourlyBreaches[h] += analysisResults.timeWindowStats[w];
+  }
+
+  const maxBreach = Math.max(...hourlyBreaches, 1);
+  let svgBars = '';
+  for (let h = 0; h < 24; h++) {
+    const val = hourlyBreaches[h];
+    const pct = val / maxBreach;
+    const barHeight = Math.max(3, pct * 75);
+    const y = 85 - barHeight;
+    const x = 5 + h * 3.8;
+    const isPeak = h === Math.floor(analysisResults.peakWindowIdx / 6);
+    const color = isPeak ? 'var(--status-breached)' : 'var(--accent-color)';
+    svgBars += `<rect x="${x}%" y="${y}" width="2.5%" height="${barHeight}" fill="${color}" rx="1">
+      <title>Hour ${h.toString().padStart(2, '0')}:00 | ${val} Breaches</title>
+    </rect>`;
+  }
+  // Baseline and text labels
+  svgBars += `<line x1="2%" y1="85" x2="98%" y2="85" stroke="rgba(255,255,255,0.1)" stroke-width="1"/>`;
+  svgBars += `<text x="5%" y="95" fill="var(--text-muted)" font-size="7">00:00</text>`;
+  svgBars += `<text x="50%" y="95" fill="var(--text-muted)" font-size="7" text-anchor="middle">12:00</text>`;
+  svgBars += `<text x="95%" y="95" fill="var(--text-muted)" font-size="7" text-anchor="end">23:00</text>`;
+
+  const svgElem = document.getElementById('hourly-breach-chart-svg');
+  if (svgElem) svgElem.innerHTML = svgBars;
+
+  const pad = (n) => n.toString().padStart(2, '0');
+  const getWindowTimeStr = (wIdx) => {
+    const startM = wIdx * 10;
+    const startH = Math.floor(startM / 60);
+    const startMRemainder = startM % 60;
+    const endM = startM + 10;
+    const endH = Math.floor(endM / 60);
+    const endMRemainder = endM % 60;
+    return `${pad(startH)}:${pad(startMRemainder)} - ${pad(endH)}:${pad(endMRemainder)}`;
+  };
+
+  const peakBadge = document.getElementById('peak-window-display-badge');
+  if (peakBadge) {
+    peakBadge.innerText = `Peak Window: ${getWindowTimeStr(analysisResults.peakWindowIdx)} (${analysisResults.peakWindowPct.toFixed(1)}%)`;
+  }
+
+  // Systemic Alert Banner
+  const banner = document.getElementById('systemic-alert-banner');
+  if (banner) {
+    let alertText = '';
+    let hasAlert = false;
+    
+    if (analysisResults.isTimeWindowSystemic) {
+      alertText = `⚠️ Systemic Delivery Breach Outage: ${analysisResults.peakWindowPct.toFixed(1)}% failures clustered in ${getWindowTimeStr(analysisResults.peakWindowIdx)} window!`;
+      hasAlert = true;
+    } else if (analysisResults.systemicPincodes.length > 0) {
+      const p = analysisResults.systemicPincodes[0];
+      alertText = `⚠️ Systemic Pincode Breach: Pincode ${p.pincode} clusters ${p.pct.toFixed(1)}% of all ${p.type} failures!`;
+      hasAlert = true;
+    }
+    
+    if (hasAlert) {
+      banner.className = 'systemic-alert-badge active';
+      banner.innerHTML = `<span class="pulse-ring"></span> ${alertText}`;
+    } else {
+      banner.className = 'systemic-alert-badge';
+      banner.innerHTML = `<span style="color:var(--status-healthy);">✓ Normal Distribution Enforced</span>`;
+    }
+  }
+
+  // Raw Database Sample table
+  const sampleTbody = document.getElementById('data-sample-table-body');
+  if (sampleTbody) {
+    let rowsHTML = '';
+    simulatedOrders.slice(0, 10).forEach(o => {
+      const orderTimeStr = new Date(o.order_time).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false });
+      
+      const breachClass = o.breach_flag ? 'tag-breached' : 'tag-healthy';
+      const rtoClass = o.RTO_flag ? 'tag-breached' : 'tag-healthy';
+      const disputeClass = o.dispute_flag ? 'tag-breached' : 'tag-healthy';
+      
+      rowsHTML += `<tr>
+        <td style="font-family: var(--font-mono); font-size: 0.7rem; color: #a78bfa;">${o.order_id}</td>
+        <td><strong>${o.pin_code}</strong></td>
+        <td>${o.city}</td>
+        <td>₹${o.AOV.toLocaleString()}</td>
+        <td>${o.margin}%</td>
+        <td>${orderTimeStr}</td>
+        <td><span class="grid-status-tag ${breachClass}">${o.breach_flag ? 'BREACHED' : 'ON-TIME'}</span></td>
+        <td><span class="grid-status-tag ${rtoClass}">${o.RTO_flag ? 'RTO' : 'DELIVERED'}</span></td>
+        <td><span class="grid-status-tag ${disputeClass}">${o.dispute_flag ? 'DISPUTED' : 'CLEAR'}</span></td>
+        <td>${o.customer_calls}</td>
+        <td>${o.logistics_partner}</td>
+      </tr>`;
+    });
+    sampleTbody.innerHTML = rowsHTML;
+  }
+}
+
 
 // Generate the bottom queues dynamically
 function updateTriageQueues() {
@@ -1049,6 +1562,41 @@ function setupUI() {
       slider.addEventListener('input', (e) => {
         currentValues[key] = parseFloat(e.target.value);
         dataGaps.delete(key);
+        
+        // Fast UI update for labels
+        const valText = document.getElementById(`val-${key}`);
+        if (valText) {
+          valText.innerText = `${currentValues[key]}${config.unit === '%' ? '%' : ''}`;
+        }
+        
+        const scorePill = document.getElementById(`scorepill-${key}`);
+        if (scorePill) {
+          const score = calculateScore(key, currentValues[key]);
+          const details = getStatusDetails(score, false);
+          scorePill.className = `metric-score-pill ${details.statusClass}`;
+          scorePill.innerText = `Score: ${score}`;
+        }
+        
+        // Quick dial updates
+        const healthScore = calculateNetworkHealth();
+        const textBigNum = document.getElementById('health-score-num');
+        if (textBigNum) textBigNum.innerText = healthScore;
+        
+        const circleFill = document.getElementById('health-ring-fill');
+        if (circleFill) {
+          const radius = 58;
+          const circumference = 2 * Math.PI * radius;
+          circleFill.style.strokeDashoffset = circumference - (healthScore / 100) * circumference;
+          if (healthScore >= 85) circleFill.style.stroke = 'var(--status-healthy)';
+          else if (healthScore >= 70) circleFill.style.stroke = 'var(--status-watch)';
+          else if (healthScore >= 55) circleFill.style.stroke = 'var(--status-risk)';
+          else circleFill.style.stroke = 'var(--status-breached)';
+        }
+      });
+      
+      slider.addEventListener('change', (e) => {
+        simulatedOrders = generateSimulatedOrders(currentPreset);
+        analysisResults = analyzeOrders(simulatedOrders);
         updateDashboard();
       });
     }
@@ -1062,6 +1610,8 @@ function setupUI() {
         } else {
           dataGaps.add(key);
         }
+        simulatedOrders = generateSimulatedOrders(currentPreset);
+        analysisResults = analyzeOrders(simulatedOrders);
         updateDashboard();
       });
     }
