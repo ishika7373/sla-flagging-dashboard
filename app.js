@@ -351,6 +351,8 @@ let dataGaps = new Set();
 let currentPreset = 'healthy';
 let simulatedOrders = [];
 let analysisResults = {};
+let isCustomDataActive = false;
+let ingestedFileName = '';
 
 const LOCATIONS = [
   { pincode: '110001', city: 'Delhi', region: 'North' },
@@ -587,6 +589,73 @@ function analyzeOrders(orders) {
     totalRTOs: rtoCount,
     totalDisputes: disputeCount
   };
+}
+
+// Client-side CSV Parser with Schema mapping and default fallbacks
+function parseCSV(csvText) {
+  const lines = csvText.split(/\r?\n/);
+  if (lines.length < 2) return [];
+  
+  // Parse headers
+  const headers = lines[0].split(',').map(h => h.trim().replace(/^["']|["']$/g, ''));
+  const orders = [];
+  
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    
+    // Parse line respecting quotes
+    let values = [];
+    let insideQuote = false;
+    let currentVal = '';
+    
+    for (let c = 0; c < line.length; c++) {
+      const char = line[c];
+      if (char === '"' || char === "'") {
+        insideQuote = !insideQuote;
+      } else if (char === ',' && !insideQuote) {
+        values.push(currentVal.trim().replace(/^["']|["']$/g, ''));
+        currentVal = '';
+      } else {
+        currentVal += char;
+      }
+    }
+    values.push(currentVal.trim().replace(/^["']|["']$/g, ''));
+    
+    if (values.length < headers.length) continue;
+    
+    const row = {};
+    headers.forEach((header, idx) => {
+      row[header] = values[idx];
+    });
+    
+    // Schema checks and parsing
+    const isBreach = parseInt(row.breach_flag) || 0;
+    const isRTO = parseInt(row.RTO_flag) || 0;
+    const isDispute = parseInt(row.dispute_flag) || 0;
+    const customerCalls = parseInt(row.customer_calls) || 0;
+    const aov = parseFloat(row.AOV) || 0;
+    const margin = parseFloat(row.margin) || 0;
+    
+    orders.push({
+      order_id: row.order_id || `DH-INGEST-${i}`,
+      pin_code: row.pin_code || '110001',
+      region: row.region || 'Unknown',
+      city: row.city || 'Unknown',
+      AOV: aov,
+      margin: margin,
+      order_time: row.order_time || new Date().toISOString(),
+      promised_delivery_time: row.promised_delivery_time || new Date().toISOString(),
+      actual_delivery_time: row.actual_delivery_time || new Date().toISOString(),
+      breach_flag: isBreach,
+      RTO_flag: isRTO,
+      dispute_flag: isDispute,
+      customer_calls: customerCalls,
+      seller_id: row.seller_id || 'SEL-UNKNOWN',
+      logistics_partner: row.logistics_partner || 'Unknown'
+    });
+  }
+  return orders;
 }
 
 // Initialize with healthy values
@@ -1504,9 +1573,11 @@ function syncInputsWithState() {
     const gapBtn = document.getElementById(`gapbtn-${key}`);
     const scorePill = document.getElementById(`scorepill-${key}`);
     
+    const isEcommerceDerived = (key === 'rto_rate' || key === 'order_latency' || key === 'buyer_dispute');
+    
     if (slider) {
       slider.value = isGap ? config.defaultValue : val;
-      slider.disabled = isGap;
+      slider.disabled = isGap || (isCustomDataActive && isEcommerceDerived);
     }
     
     if (valText) {
@@ -1516,6 +1587,7 @@ function syncInputsWithState() {
     if (gapBtn) {
       if (isGap) gapBtn.classList.add('active');
       else gapBtn.classList.remove('active');
+      gapBtn.disabled = isCustomDataActive && isEcommerceDerived;
     }
     
     if (scorePill) {
@@ -1535,6 +1607,16 @@ function setupUI() {
     btn.addEventListener('click', (e) => {
       presetButtons.forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
+      
+      // Reset custom data flag and hide badge on preset switch
+      isCustomDataActive = false;
+      const activeInfo = document.getElementById('upload-active-info');
+      if (activeInfo) activeInfo.style.display = 'none';
+      const statusText = document.getElementById('upload-status-text');
+      if (statusText) statusText.innerText = 'Drag & Drop CSV or Click to Browse';
+      const fileInput = document.getElementById('csv-file-input');
+      if (fileInput) fileInput.value = '';
+
       loadPreset(btn.dataset.preset);
       updateDashboard();
     });
@@ -1552,6 +1634,119 @@ function setupUI() {
       }
     });
   });
+  
+  // Setup CSV Ingestion File Upload
+  const uploadZone = document.getElementById('upload-zone');
+  const fileInput = document.getElementById('csv-file-input');
+  const resetBtn = document.getElementById('reset-sim-btn');
+  const activeInfo = document.getElementById('upload-active-info');
+  const fileNameBadge = document.getElementById('ingested-file-name');
+  const statusText = document.getElementById('upload-status-text');
+
+  if (uploadZone && fileInput) {
+    uploadZone.addEventListener('click', () => {
+      fileInput.click();
+    });
+
+    uploadZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      uploadZone.classList.add('dragover');
+    });
+
+    uploadZone.addEventListener('dragleave', () => {
+      uploadZone.classList.remove('dragover');
+    });
+
+    uploadZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      uploadZone.classList.remove('dragover');
+      const files = e.dataTransfer.files;
+      if (files.length > 0 && files[0].name.endsWith('.csv')) {
+        handleCsvFile(files[0]);
+      }
+    });
+
+    fileInput.addEventListener('change', (e) => {
+      const files = e.target.files;
+      if (files.length > 0) {
+        handleCsvFile(files[0]);
+      }
+    });
+  }
+
+  if (resetBtn) {
+    resetBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      resetToSimulation();
+    });
+  }
+
+  function handleCsvFile(file) {
+    const reader = new FileReader();
+    reader.onload = function (event) {
+      try {
+        const text = event.target.result;
+        const parsedOrders = parseCSV(text);
+        
+        if (parsedOrders.length === 0) {
+          alert("Could not parse any valid orders from the CSV. Please verify the columns match the ONDC schema.");
+          return;
+        }
+
+        simulatedOrders = parsedOrders;
+        analysisResults = analyzeOrders(simulatedOrders);
+        isCustomDataActive = true;
+        ingestedFileName = file.name;
+
+        // Override currentValues to match the parsed data metrics
+        currentValues.rto_rate = parseFloat(analysisResults.rtoRate.toFixed(2));
+        
+        // Map breach rate back to latency slider: latency = (breachRate/100 - 0.02) * 400 + 10
+        const parsedBreachProb = analysisResults.breachRate / 100;
+        currentValues.order_latency = Math.round(Math.max(5, Math.min(300, (parsedBreachProb - 0.02) * 400 + 10)));
+        
+        // Map dispute rate back to dispute TAT slider: disputeTat = (disputeRate/100 - 0.01) * 800 + 12
+        const parsedDisputeProb = analysisResults.disputeRate / 100;
+        currentValues.buyer_dispute = Math.round(Math.max(12, Math.min(168, (parsedDisputeProb - 0.01) * 800 + 12)));
+
+        dataGaps.delete('rto_rate');
+        dataGaps.delete('order_latency');
+        dataGaps.delete('buyer_dispute');
+
+        // Update UI info
+        if (fileNameBadge) fileNameBadge.innerText = `${file.name} (${parsedOrders.length.toLocaleString()} orders)`;
+        if (activeInfo) activeInfo.style.display = 'flex';
+        if (statusText) statusText.innerText = 'Dataset Ingested Successfully';
+        
+        // Deselect active preset button styles
+        const presetButtons = document.querySelectorAll('.preset-btn');
+        presetButtons.forEach(b => b.classList.remove('active'));
+
+        updateDashboard();
+      } catch (err) {
+        console.error(err);
+        alert("Error reading file: " + err.message);
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function resetToSimulation() {
+    isCustomDataActive = false;
+    if (activeInfo) activeInfo.style.display = 'none';
+    if (statusText) statusText.innerText = 'Drag & Drop CSV or Click to Browse';
+    if (fileInput) fileInput.value = '';
+
+    // Set first preset button (Healthy) as active and reload it
+    const firstPreset = document.querySelector('.preset-btn');
+    if (firstPreset) {
+      const presetButtons = document.querySelectorAll('.preset-btn');
+      presetButtons.forEach(b => b.classList.remove('active'));
+      firstPreset.classList.add('active');
+      loadPreset(firstPreset.dataset.preset);
+    }
+    updateDashboard();
+  }
   
   // Setup Sliders & Data Gap toggles listener
   Object.keys(METRIC_CONFIGS).forEach(key => {
@@ -1595,15 +1790,21 @@ function setupUI() {
       });
       
       slider.addEventListener('change', (e) => {
-        simulatedOrders = generateSimulatedOrders(currentPreset);
-        analysisResults = analyzeOrders(simulatedOrders);
-        updateDashboard();
+        if (!isCustomDataActive) {
+          simulatedOrders = generateSimulatedOrders(currentPreset);
+          analysisResults = analyzeOrders(simulatedOrders);
+          updateDashboard();
+        }
       });
     }
     
     const gapBtn = document.getElementById(`gapbtn-${key}`);
     if (gapBtn) {
       gapBtn.addEventListener('click', () => {
+        if (isCustomDataActive && (key === 'rto_rate' || key === 'order_latency' || key === 'buyer_dispute')) {
+          return; // Ignore if custom data is active for derived metrics
+        }
+        
         if (dataGaps.has(key)) {
           dataGaps.delete(key);
           currentValues[key] = config.defaultValue;

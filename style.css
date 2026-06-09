@@ -1129,4 +1129,79 @@ header {
   }
 }
 
+/* ==========================================================================
+   Ingest Live Stream Data Styles
+   ========================================================================== */
+
+.ingest-data-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.ingest-title {
+  font-family: var(--font-display);
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+  margin-bottom: 0.25rem;
+}
+
+.upload-dropzone {
+  background: rgba(10, 15, 29, 0.4);
+  border: 1.5px dashed rgba(99, 102, 241, 0.25);
+  border-radius: 12px;
+  padding: 1.25rem 1rem;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all var(--transition-normal);
+  user-select: none;
+}
+
+.upload-dropzone:hover {
+  border-color: var(--accent-color);
+  background: rgba(99, 102, 241, 0.03);
+  box-shadow: 0 0 15px rgba(99, 102, 241, 0.1);
+}
+
+.upload-dropzone.dragover {
+  border-style: solid;
+  border-color: var(--status-healthy);
+  background: rgba(16, 185, 129, 0.05);
+  box-shadow: 0 0 20px rgba(16, 185, 129, 0.15);
+}
+
+.upload-text {
+  font-size: 0.725rem;
+  color: var(--text-secondary);
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+/* Disabled/Locked Sliders visual styling */
+.slider-input:disabled {
+  opacity: 0.35;
+  cursor: not-allowed !important;
+}
+
+.slider-input:disabled::-webkit-slider-thumb {
+  background: var(--text-muted) !important;
+  box-shadow: none !important;
+  cursor: not-allowed !important;
+}
+
+.gap-toggle:disabled {
+  opacity: 0.35;
+  cursor: not-allowed !important;
+  border-color: rgba(255, 255, 255, 0.05) !important;
+  color: var(--text-muted) !important;
+}
+
+
 
