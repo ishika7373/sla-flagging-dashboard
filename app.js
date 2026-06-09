@@ -1689,7 +1689,7 @@ function setupUI() {
         const parsedOrders = parseCSV(text);
         
         if (parsedOrders.length === 0) {
-          alert("Could not parse any valid orders from the CSV. Please verify the columns match the ONDC schema.");
+          alert("Could not parse any valid orders from the CSV. Please verify the columns match the DigiHaat schema.");
           return;
         }
 
